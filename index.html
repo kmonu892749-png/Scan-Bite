@@ -1,0 +1,1513 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Scan Bite | Digital QR Menu & Restaurant Ordering SaaS</title>
+
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Inter', 'Noto Sans Devanagari', 'sans-serif'] }
+                }
+            }
+        }
+    </script>
+
+    <!-- Supabase JS v2 -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <!-- QRCode.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        body { font-family: 'Inter', 'Noto Sans Devanagari', sans-serif; background: #f8fafc; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        .diet-icon { width: 14px; height: 14px; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .diet-veg { border: 1.5px solid #16a34a; }
+        .diet-veg::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #16a34a; }
+        .diet-nonveg { border: 1.5px solid #dc2626; }
+        .diet-nonveg::after { content: ''; width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-bottom: 7px solid #dc2626; }
+        .diet-jain { border: 1.5px solid #ca8a04; }
+        .diet-jain::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #ca8a04; }
+
+        @keyframes urgentPulse {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            50% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+        }
+        .urgent-pulse { animation: urgentPulse 1.6s infinite; }
+
+        @media print {
+            body * { visibility: hidden !important; }
+            #thermal-receipt, #thermal-receipt * { visibility: visible !important; }
+            #thermal-receipt {
+                position: absolute; left: 0; top: 0; width: 80mm;
+                padding: 6px; font-family: monospace; font-size: 12px;
+                color: #000; background: #fff;
+            }
+            .no-print { display: none !important; }
+        }
+    </style>
+</head>
+<body class="text-slate-800 antialiased min-h-screen flex flex-col">
+
+    <!-- Toast Container -->
+    <div id="toast-box" class="fixed top-4 right-4 z-[9999] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+    <!-- Modal Overlay -->
+    <div id="modal-overlay" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[9990] hidden items-center justify-center p-4">
+        <div id="modal-body" class="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 relative"></div>
+    </div>
+
+    <!-- Thermal Receipt Print Container -->
+    <div id="thermal-receipt" class="hidden"></div>
+
+    <!-- Top Navigation Bar (NO public Super Admin link) -->
+    <header id="app-header" class="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-sm no-print">
+        <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 cursor-pointer" onclick="App.go('customer')">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-orange-500 to-amber-500 text-white flex items-center justify-center shadow">
+                    <i data-lucide="qr-code" class="w-5 h-5"></i>
+                </div>
+                <div>
+                    <h1 class="font-extrabold text-lg leading-none text-slate-900">Scan <span class="text-orange-500">Bite</span></h1>
+                    <p class="text-[10px] text-slate-500 font-medium">Live QR Ordering SaaS</p>
+                </div>
+            </div>
+
+            <nav class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl overflow-x-auto no-scrollbar">
+                <button onclick="App.go('customer')" id="nav-customer" class="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap">
+                    <i data-lucide="utensils" class="w-3.5 h-3.5"></i><span>Menu</span>
+                </button>
+                <button onclick="App.go('owner')" id="nav-owner" class="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap">
+                    <i data-lucide="layout-dashboard" class="w-3.5 h-3.5"></i><span>Owner</span>
+                </button>
+                <button onclick="App.go('kitchen')" id="nav-kitchen" class="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap">
+                    <i data-lucide="flame" class="w-3.5 h-3.5"></i><span>Kitchen</span>
+                </button>
+            </nav>
+
+            <div id="db-badge" class="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                <span>Connecting...</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Dynamic Container -->
+    <main id="app-root" class="flex-1 w-full"></main>
+
+    <footer id="app-footer" class="bg-white border-t border-slate-200 py-4 text-center text-xs text-slate-500 no-print">
+        © 2026 <strong>Scan Bite</strong> — Digital QR Menu & Restaurant Ordering SaaS Platform
+    </footer>
+
+<script>
+const SUPABASE_URL = 'https://aqpocuqiyouisyzafkje.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_ujV3EbdZZEAGYmKhpGoNTQ_6bCcQAIg';
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+const money = (n) => "₹" + Number(n || 0).toLocaleString("en-IN");
+const todayStr = () => new Date().toISOString().split('T')[0];
+const randCode = (len = 5) => Array.from({ length: len }, () => "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"[Math.floor(Math.random() * 32)]).join('');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+function toast(msg, type = 'success') {
+    const box = document.getElementById('toast-box');
+    const cls = {
+        success: 'bg-emerald-600 text-white border-emerald-700',
+        error: 'bg-red-600 text-white border-red-700',
+        warning: 'bg-amber-500 text-white border-amber-600',
+        info: 'bg-slate-900 text-white border-slate-950'
+    }[type] || 'bg-slate-900 text-white';
+    const el = document.createElement('div');
+    el.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg border text-xs font-bold transition-all duration-300 ${cls}`;
+    el.textContent = msg;
+    box.appendChild(el);
+    setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 300); }, 3400);
+}
+
+function showModal(html, maxW = 'max-w-lg') {
+    const ov = document.getElementById('modal-overlay');
+    const body = document.getElementById('modal-body');
+    body.className = `bg-white rounded-2xl shadow-2xl ${maxW} w-full max-h-[90vh] overflow-y-auto p-6 relative`;
+    body.innerHTML = `<button onclick="hideModal()" class="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>${html}`;
+    ov.classList.remove('hidden'); ov.classList.add('flex');
+    lucide.createIcons();
+}
+function hideModal() {
+    const ov = document.getElementById('modal-overlay');
+    ov.classList.add('hidden'); ov.classList.remove('flex');
+}
+
+const Alarm = {
+    ctx: null, muted: false,
+    ring() {
+        if (this.muted) return;
+        try {
+            if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+            if (this.ctx.state === 'suspended') this.ctx.resume();
+            const t = this.ctx.currentTime;
+            [880, 1175, 1320].forEach((f, i) => {
+                const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+                o.type = 'triangle'; o.frequency.setValueAtTime(f, t + i * 0.16);
+                g.gain.setValueAtTime(0.35, t + i * 0.16);
+                g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.16 + 0.4);
+                o.connect(g); g.connect(this.ctx.destination);
+                o.start(t + i * 0.16); o.stop(t + i * 0.16 + 0.42);
+            });
+        } catch (e) {}
+    }
+};
+
+const DB = {
+    adminSettings: { id: 1, payment_qr_url: '', upi_id: '', admin_email: 'admin@scanbite.in', admin_password: 'admin123', broadcast_notice: '' },
+    restaurants: [],
+    menuItems: [],
+    tableCodes: [],
+    orders: [],
+    plans: [],
+    requests: [],
+    channels: [],
+    connected: false,
+    lastError: '',
+
+    async loadAll() {
+        const cacheKey = 'SB_SCHEMA_CACHE_V1';
+        try {
+            const cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+            if (cached) Object.assign(this, cached);
+        } catch (e) {}
+
+        try {
+            const [adm, rests, menu, codes, ords, plans, reqs] = await Promise.all([
+                sb.from('admin_settings').select('*').eq('id', 1).maybeSingle(),
+                sb.from('restaurants').select('*').order('created_at', { ascending: false }),
+                sb.from('menu_items').select('*').order('id', { ascending: true }),
+                sb.from('table_codes').select('*').order('table_no', { ascending: true }),
+                sb.from('orders').select('*').order('created_at', { ascending: false }).limit(300),
+                sb.from('subscription_plans').select('*').order('duration_days', { ascending: true }),
+                sb.from('subscription_requests').select('*').order('created_at', { ascending: false })
+            ]);
+
+            const firstErr = [adm, rests, menu, codes, ords, plans, reqs].find(r => r.error)?.error;
+            this.lastError = firstErr ? (firstErr.message || 'RLS / Schema error') : '';
+            this.connected = !firstErr;
+
+            if (adm?.data) this.adminSettings = { ...this.adminSettings, ...adm.data };
+            if (rests?.data) this.restaurants = rests.data;
+            if (menu?.data) this.menuItems = menu.data;
+            if (codes?.data) this.tableCodes = codes.data;
+            if (ords?.data) this.orders = ords.data;
+            if (plans?.data) this.plans = plans.data;
+            if (reqs?.data) this.requests = reqs.data;
+
+            localStorage.setItem(cacheKey, JSON.stringify({
+                adminSettings: this.adminSettings,
+                restaurants: this.restaurants,
+                menuItems: this.menuItems,
+                tableCodes: this.tableCodes,
+                orders: this.orders,
+                plans: this.plans,
+                requests: this.requests
+            }));
+        } catch (e) {
+            this.lastError = e.message || 'Network error';
+            this.connected = false;
+        }
+        this.updateBadge();
+    },
+
+    subscribeRealtime() {
+        this.channels.forEach(ch => sb.removeChannel(ch));
+        this.channels = [];
+        const tables = ['orders', 'menu_items', 'restaurants', 'table_codes', 'admin_settings', 'subscription_requests'];
+        tables.forEach(tbl => {
+            const ch = sb.channel(`sb_${tbl}`)
+                .on('postgres_changes', { event: '*', schema: 'public', table: tbl }, async (payload) => {
+                    const prevCount = this.orders.length;
+                    await this.loadAll();
+                    if (tbl === 'orders' && payload.eventType === 'INSERT' && App.portal === 'kitchen' && this.orders.length >= prevCount) {
+                        Alarm.ring();
+                        toast("🔔 नया ऑर्डर आया है!", "warning");
+                    }
+                    const modalOpen = !document.getElementById('modal-overlay')?.classList.contains('hidden');
+                    const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+                    if (!modalOpen && !typing) App.render();
+                })
+                .subscribe();
+            this.channels.push(ch);
+        });
+    },
+
+    updateBadge() {
+        const el = document.getElementById('db-badge');
+        if (!el) return;
+        if (this.connected) {
+            el.className = "hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200";
+            el.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span><span>Supabase Live</span>`;
+        } else {
+            el.className = "hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200";
+            el.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500"></span><span>Offline / RLS Check</span>`;
+        }
+    },
+
+    isSubscriptionActive(rest) {
+        if (!rest || rest.is_active === false) return false;
+        const expiry = rest.sub_expiry || rest.trial_ends_at;
+        if (!expiry) return true;
+        return new Date(expiry) >= new Date(todayStr() + 'T00:00:00');
+    },
+
+    daysLeft(rest) {
+        const expiry = rest?.sub_expiry || rest?.trial_ends_at;
+        if (!expiry) return 999;
+        return Math.ceil((new Date(expiry) - new Date()) / 86400000);
+    }
+};
+
+const App = {
+    portal: 'customer',
+    restUsername: 'spicegarden',
+    savedOwnerUser: '',
+    qrCustomerOnly: false,
+    tableNo: 5,
+    custTab: 'menu',
+    search: '',
+    diet: 'All',
+    cart: [],
+    custName: '',
+    custPhone: '',
+    codeInput: '',
+
+    ownerUnlocked: false,
+    ownerAuthMode: 'login',
+    ownerTab: 'dashboard',
+    chart: null,
+    repStart: todayStr(),
+    repEnd: todayStr(),
+    resetFlow: { step: 'email', email: '', username: '', otp: '', sentOtp: '', verified: false },
+
+    kitchenUnlocked: false,
+    kitchenNeedsUser: false,
+    kitchenUserInput: '',
+    kitchenPinInput: '',
+    kitchenTab: 'live',
+
+    adminUnlocked: false,
+    adminTab: 'dashboard',
+
+    async init() {
+        try {
+            this.cart = JSON.parse(localStorage.getItem('SB_CART') || '[]');
+            this.custName = localStorage.getItem('SB_NAME') || '';
+            this.custPhone = localStorage.getItem('SB_PHONE') || '';
+            this.savedOwnerUser = localStorage.getItem('SB_SAVED_OWNER_USER') || '';
+        } catch (e) {}
+
+        const p = new URLSearchParams(window.location.search);
+        const h = window.location.hash;
+        const isQrScan = Boolean(p.get('rest') && p.get('table')) && !p.get('page') && h !== '#admin';
+        this.qrCustomerOnly = isQrScan;
+
+        if (p.get('rest')) this.restUsername = p.get('rest').trim().toLowerCase();
+        else if (this.savedOwnerUser) this.restUsername = this.savedOwnerUser;
+
+        if (p.get('table')) this.tableNo = parseInt(p.get('table'), 10) || 1;
+        this.kitchenUserInput = this.savedOwnerUser || this.restUsername || '';
+
+        if (h === '#admin' || p.get('page') === 'admin') this.portal = 'admin';
+        else if (p.get('page') === 'kitchen' || h === '#kitchen') this.portal = 'kitchen';
+        else if (p.get('page') === 'owner' || h === '#owner') this.portal = 'owner';
+        else this.portal = 'customer';
+
+        window.addEventListener('hashchange', () => { if (window.location.hash === '#admin') this.go('admin'); });
+        setInterval(() => { if (this.portal === 'customer' && this.custTab === 'myorder') this.tickTimers(); }, 1000);
+
+        await DB.loadAll();
+        DB.subscribeRealtime();
+        this.render();
+    },
+
+    rest() {
+        return DB.restaurants.find(r => r.username === this.restUsername) || DB.restaurants[0] || null;
+    },
+
+    go(p) {
+        if (p === 'owner') this.ownerUnlocked = false;
+        if (p === 'kitchen') this.kitchenUnlocked = false;
+        this.portal = p;
+        this.render();
+        window.scrollTo(0, 0);
+    },
+
+    saveCart() {
+        localStorage.setItem('SB_CART', JSON.stringify(this.cart));
+        localStorage.setItem('SB_NAME', this.custName);
+        localStorage.setItem('SB_PHONE', this.custPhone);
+    },
+
+    render() {
+        const hdr = document.getElementById('app-header');
+        const ftr = document.getElementById('app-footer');
+        const navEl = document.querySelector('#app-header nav');
+
+        if (this.portal === 'admin') { hdr.classList.add('hidden'); ftr.classList.add('hidden'); }
+        else { hdr.classList.remove('hidden'); ftr.classList.remove('hidden'); }
+
+        if (navEl) navEl.classList.toggle('hidden', this.portal === 'customer' && this.qrCustomerOnly);
+
+        ['customer', 'owner', 'kitchen'].forEach(p => {
+            const b = document.getElementById(`nav-${p}`);
+            if (!b) return;
+            b.className = this.portal === p
+                ? "px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap bg-white text-orange-600 shadow-sm"
+                : "px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap text-slate-600";
+        });
+
+        const root = document.getElementById('app-root');
+        if (this.portal === 'customer') root.innerHTML = this.viewCustomer();
+        else if (this.portal === 'owner') {
+            root.innerHTML = this.viewOwner();
+            if (this.ownerUnlocked && this.ownerTab === 'dashboard') setTimeout(() => this.drawChart(), 60);
+            if (this.ownerUnlocked && this.ownerTab === 'tables') setTimeout(() => this.drawQRs(), 60);
+        } else if (this.portal === 'kitchen') root.innerHTML = this.viewKitchen();
+        else root.innerHTML = this.viewAdmin();
+
+        lucide.createIcons();
+    },
+
+    /* 1. CUSTOMER PORTAL */
+    viewCustomer() {
+        const r = this.rest();
+        if (!r) {
+            return `<div class="max-w-xl mx-auto p-6 text-center">
+                <div class="bg-white p-8 rounded-2xl border shadow-sm">
+                    <h2 class="font-extrabold text-lg">Restaurant Not Found</h2>
+                    <p class="text-xs text-slate-500 mt-2">Owner Dashboard mein jaakar Sign-Up karein ya URL mein <code>?rest=username&table=5</code> pass karein.</p>
+                    <button onclick="App.go('owner')" class="mt-4 px-4 py-2 bg-orange-500 text-white rounded-xl text-xs font-bold">Open Owner Sign-Up</button>
+                </div>
+            </div>`;
+        }
+
+        const subActive = DB.isSubscriptionActive(r);
+        const closed = (r.is_open === false) || (r.is_active === false);
+        const menu = DB.menuItems.filter(m => m.restaurant_id === r.id && (m.name || '').toLowerCase().includes(this.search.toLowerCase()) && (
+            this.diet === 'All' ||
+            (this.diet === 'Bestseller' && m.is_bestseller) ||
+            (this.diet === 'Jain' && ((m.category || '').toLowerCase().includes('jain') || (m.description || '').toLowerCase().includes('jain'))) ||
+            (this.diet === 'Veg' && m.is_veg === true) ||
+            (this.diet === 'Non-Veg' && m.is_veg === false)
+        ));
+
+        const myOrders = DB.orders.filter(o => o.restaurant_id === r.id && Number(o.table_number) === Number(this.tableNo) && !['BILLED', 'ALERT'].includes(o.status));
+        const runningBill = myOrders.filter(o => o.status !== 'REJECTED').reduce((s, o) => s + Number(o.total_amount || 0), 0);
+        const cartCount = this.cart.reduce((s, i) => s + i.qty, 0);
+        const cartSum = this.cart.reduce((s, i) => s + i.unit_price * i.qty, 0);
+
+        return `
+        <div class="max-w-4xl mx-auto px-4 py-4 pb-28">
+            ${DB.adminSettings.broadcast_notice ? `<div class="mb-3 bg-blue-50 border border-blue-200 text-blue-800 px-4 py-2.5 rounded-xl text-xs font-bold">📢 ${esc(DB.adminSettings.broadcast_notice)}</div>` : ''}
+
+            <div class="bg-gradient-to-r from-slate-900 to-slate-800 rounded-2xl p-4 text-white shadow-lg mb-4 flex items-center gap-3">
+                <img src="${esc(r.logo_url || 'https://placehold.co/120x120/f97316/fff?text=SB')}" onerror="this.src='https://placehold.co/120x120/f97316/fff?text=SB'" class="w-14 h-14 rounded-xl object-cover border border-white/20" />
+                <div class="flex-1 min-w-0">
+                    <h2 class="font-bold text-lg truncate">${esc(r.restaurant_name || r.username)}</h2>
+                    <p class="text-xs text-slate-300 truncate">${esc(r.address || 'Digital QR Menu')}</p>
+                    <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <span class="inline-flex items-center gap-1 bg-orange-500 px-2.5 py-0.5 rounded-full text-[11px] font-bold">
+                            <i data-lucide="lock" class="w-3 h-3"></i> Table ${this.tableNo} Locked
+                        </span>
+                        ${closed ? `<span class="px-2 py-0.5 bg-red-600 rounded-full text-[10px] font-bold">TEMPORARILY CLOSED</span>` : ''}
+                        ${!subActive ? `<span class="px-2 py-0.5 bg-amber-500 rounded-full text-[10px] font-bold">BASIC MODE</span>` : ''}
+                    </div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 mb-4 bg-white p-1 rounded-xl border shadow-sm">
+                <button onclick="App.custTab='menu'; App.render()" class="py-2 rounded-lg text-xs font-bold ${this.custTab==='menu'?'bg-orange-500 text-white':'text-slate-600'}">मेन्यू (Menu)</button>
+                <button onclick="App.custTab='myorder'; App.render()" class="py-2 rounded-lg text-xs font-bold ${this.custTab==='myorder'?'bg-orange-500 text-white':'text-slate-600'}">My Order & Bill (${myOrders.length})</button>
+            </div>
+
+            ${this.custTab === 'menu' ? `
+                <div class="bg-white p-3 rounded-2xl border shadow-sm mb-4 space-y-2.5">
+                    <input value="${esc(this.search)}" oninput="App.search=this.value; App.render()" placeholder="डिश खोजें (Search dish)..." class="w-full px-3.5 py-2 bg-slate-50 border rounded-xl text-sm" />
+                    <div class="flex gap-2 overflow-x-auto no-scrollbar">
+                        ${['All','Veg','Non-Veg','Jain','Bestseller'].map(f => `
+                            <button onclick="App.diet='${f}'; App.render()" class="px-3 py-1 rounded-full text-xs font-semibold border whitespace-nowrap ${this.diet===f?'bg-slate-900 text-white':'bg-white text-slate-600'}">${f}</button>
+                        `).join('')}
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    ${menu.map(m => {
+                        const avail = m.is_available !== false;
+                        const halfP = m.half_price ?? m.price;
+                        const fullP = m.price;
+                        return `
+                        <div class="bg-white rounded-2xl border shadow-sm overflow-hidden flex flex-col">
+                            <div class="relative h-36 bg-slate-100">
+                                <img src="${esc(m.image_url || 'https://placehold.co/400x240/f1f5f9/475569?text=Dish')}" onerror="this.src='https://placehold.co/400x240/f1f5f9/475569?text=Dish'" class="w-full h-full object-cover" />
+                                ${!avail ? `<div class="absolute inset-0 bg-black/65 flex items-center justify-center"><span class="px-3 py-1 bg-red-600 text-white text-xs font-extrabold rounded-full">SOLD OUT</span></div>` : ''}
+                                ${m.is_bestseller ? `<span class="absolute top-2 left-2 px-2 py-0.5 bg-amber-400 text-slate-950 rounded-full text-[10px] font-extrabold">Bestseller</span>` : ''}
+                            </div>
+                            <div class="p-3.5 flex-1 flex flex-col justify-between">
+                                <div>
+                                    <div class="flex items-start gap-2">
+                                        <span class="diet-icon mt-1 ${m.is_veg===false?'diet-nonveg':((m.category||'').toLowerCase().includes('jain')?'diet-jain':'diet-veg')}"></span>
+                                        <h3 class="font-bold text-sm leading-tight">${esc(m.name)}</h3>
+                                    </div>
+                                    <p class="text-[11px] text-slate-500 mt-1">${esc(m.description || '')}</p>
+                                </div>
+                                <div class="mt-3 grid grid-cols-2 gap-2">
+                                    <button ${(!avail||closed)?'disabled':''} onclick="App.addCart(${m.id},'Half',${Number(halfP)})" class="py-1.5 rounded-xl border text-xs font-bold ${(!avail||closed)?'bg-slate-100 text-slate-400':'bg-orange-50 text-orange-700 border-orange-200'}">Half ${money(halfP)}</button>
+                                    <button ${(!avail||closed)?'disabled':''} onclick="App.addCart(${m.id},'Full',${Number(fullP)})" class="py-1.5 rounded-xl text-xs font-bold ${(!avail||closed)?'bg-slate-100 text-slate-400':'bg-slate-900 text-white'}">Full ${money(fullP)}</button>
+                                </div>
+                            </div>
+                        </div>`;
+                    }).join('') || '<p class="text-center text-slate-400 text-xs col-span-2 py-8">कोई डिश नहीं मिली।</p>'}
+                </div>
+            ` : `
+                <div class="space-y-3">
+                    <div class="grid grid-cols-2 gap-2">
+                        <button onclick="App.sendTableAlert('CALL_WAITER')" class="py-2.5 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl font-bold text-xs">🔔 Call Waiter</button>
+                        <button onclick="App.sendTableAlert('REQUEST_BILL')" class="py-2.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl font-bold text-xs">🧾 Request Bill</button>
+                    </div>
+                    <div class="bg-slate-900 text-white p-4 rounded-2xl flex justify-between items-center">
+                        <div><p class="text-xs text-slate-300">Table ${this.tableNo} Running Bill</p><p class="text-2xl font-extrabold text-orange-400">${money(runningBill)}</p></div>
+                        <button onclick="App.custTab='menu'; App.render()" class="px-3 py-1.5 bg-white text-slate-900 rounded-lg text-xs font-bold">+ Add More</button>
+                    </div>
+                    ${myOrders.map(o => {
+                        const list = Array.isArray(o.items_json) ? o.items_json : [];
+                        return `
+                        <div class="bg-white rounded-2xl border p-4 space-y-2">
+                            <div class="flex justify-between text-xs font-bold">
+                                <span>#${esc(o.order_number || o.id)} — ${esc(o.customer_name)}</span>
+                                <span class="px-2 py-0.5 rounded-full bg-slate-100">${esc(o.status)}</span>
+                            </div>
+                            ${o.status === 'REJECTED' ? `<div class="bg-red-50 border border-red-200 text-red-700 p-2.5 rounded-xl text-xs font-bold">❌ Rejected: ${esc(o.reject_reason || 'Kitchen rejected')} (Bill से हटाया गया)</div>` : ''}
+                            ${o.status === 'ACCEPTED' && o.accepted_at ? `<div class="bg-blue-50 text-blue-800 p-2.5 rounded-xl text-xs font-bold flex justify-between"><span>⏱ Countdown:</span><span class="live-timer font-mono" data-acc="${new Date(o.accepted_at).getTime()}" data-min="${o.prep_time_minutes||15}">--:--</span></div>` : ''}
+                            ${list.map(it => `<div class="flex justify-between text-xs"><span>${it.quantity}x ${esc(it.name)} (${esc(it.portion)}) ${it.cooking_note?`<em class="text-orange-600">[${esc(it.cooking_note)}]</em>`:''}</span><span>${money(it.subtotal)}</span></div>`).join('')}
+                        </div>`;
+                    }).join('') || '<p class="text-center text-slate-400 text-xs py-8">अभी कोई ऑर्डर नहीं है।</p>'}
+                </div>
+            `}
+
+            ${cartCount > 0 ? `
+                <div class="fixed bottom-4 left-4 right-4 max-w-4xl mx-auto z-30">
+                    <button onclick="App.openCart()" class="w-full bg-orange-500 text-white p-4 rounded-2xl shadow-xl flex justify-between items-center font-bold">
+                        <span>${cartCount} Items — ${money(cartSum)}</span>
+                        <span class="text-xs">View Cart & Order →</span>
+                    </button>
+                </div>
+            ` : ''}
+        </div>`;
+    },
+
+    tickTimers() {
+        document.querySelectorAll('.live-timer').forEach(el => {
+            const acc = Number(el.dataset.acc || 0);
+            const min = Number(el.dataset.min || 15);
+            const diff = Math.max(0, Math.floor((acc + min * 60000 - Date.now()) / 1000));
+            el.textContent = diff > 0 ? `${String(Math.floor(diff/60)).padStart(2,'0')}:${String(diff%60).padStart(2,'0')}` : 'Ready Soon!';
+        });
+    },
+
+    addCart(menuId, portion, price) {
+        const m = DB.menuItems.find(x => x.id === menuId);
+        if (!m || m.is_available === false) return;
+        const ex = this.cart.find(c => c.menu_item_id === menuId && c.portion === portion);
+        if (ex) ex.qty++;
+        else this.cart.push({ menu_item_id: m.id, name: m.name, portion, unit_price: Number(price), qty: 1, cooking_note: '' });
+        this.saveCart();
+        toast(`${m.name} (${portion}) Cart में जुड़ा!`);
+        this.render();
+    },
+
+    getActiveTableCode() {
+        const r = this.rest();
+        if (!r) return '';
+        const row = DB.tableCodes.find(c => c.rest_id === r.username && Number(c.table_no) === Number(this.tableNo));
+        return (row?.code || '').trim().toUpperCase();
+    },
+
+    openCart() {
+        const code = this.getActiveTableCode();
+        const ok = code !== '' && this.codeInput.trim().toUpperCase() === code;
+        const sum = this.cart.reduce((s, i) => s + i.unit_price * i.qty, 0);
+        showModal(`
+            <h3 class="font-extrabold text-lg mb-3">Cart — Table ${this.tableNo}</h3>
+            <div class="space-y-2 max-h-56 overflow-y-auto mb-3">
+                ${this.cart.map((it, i) => `
+                    <div class="bg-slate-50 p-2.5 rounded-xl border">
+                        <div class="flex justify-between text-xs font-bold">
+                            <span>${esc(it.name)} (${esc(it.portion)}) — ${money(it.unit_price*it.qty)}</span>
+                            <div class="flex gap-2">
+                                <button onclick="App.cartQty(${i},-1)" class="px-1.5 bg-white border rounded">-</button>
+                                <span>${it.qty}</span>
+                                <button onclick="App.cartQty(${i},1)" class="px-1.5 bg-white border rounded">+</button>
+                            </div>
+                        </div>
+                        <input value="${esc(it.cooking_note||'')}" oninput="App.cart[${i}].cooking_note=this.value; App.saveCart()" placeholder="Cooking instructions (जैसे: कम तीखा रखें)" class="mt-1.5 w-full px-2.5 py-1 bg-white border rounded-lg text-[11px]" />
+                    </div>
+                `).join('')}
+            </div>
+            <div class="bg-orange-50 border border-orange-200 p-3 rounded-xl space-y-2 mb-3">
+                <input value="${esc(this.custName)}" oninput="App.custName=this.value; App.saveCart()" placeholder="आपका नाम *" class="w-full px-3 py-2 bg-white border rounded-xl text-xs" />
+                <input value="${esc(this.custPhone)}" oninput="App.custPhone=this.value; App.saveCart()" placeholder="Phone (optional)" class="w-full px-3 py-2 bg-white border rounded-xl text-xs" />
+                <div>
+                    <div class="flex justify-between text-[10px] font-bold text-orange-800"><span>Today's Unique Code *</span><span>${code ? 'Active' : 'Set in Owner'}</span></div>
+                    <input value="${esc(this.codeInput)}" oninput="App.codeInput=this.value; App.checkCodeBtn()" placeholder="Enter Daily Code" class="w-full mt-1 px-3 py-2 bg-white border rounded-xl text-xs font-mono uppercase" />
+                </div>
+            </div>
+            <button id="btn-place-order" onclick="App.placeOrder()" ${ok?'':'disabled'} class="w-full py-3 rounded-xl font-bold text-white text-sm ${ok?'bg-emerald-600':'bg-slate-300'}">${ok?`✅ Place Order (${money(sum)})`:'🔒 Enter Valid Daily Code'}</button>
+        `);
+    },
+
+    checkCodeBtn() {
+        const code = this.getActiveTableCode();
+        const ok = code !== '' && this.codeInput.trim().toUpperCase() === code;
+        const btn = document.getElementById('btn-place-order');
+        if (!btn) return;
+        btn.disabled = !ok;
+        btn.className = `w-full py-3 rounded-xl font-bold text-white text-sm ${ok?'bg-emerald-600':'bg-slate-300'}`;
+        btn.textContent = ok ? '✅ Place Order' : '🔒 Enter Valid Daily Code';
+    },
+
+    cartQty(i, d) {
+        this.cart[i].qty += d;
+        if (this.cart[i].qty <= 0) this.cart.splice(i, 1);
+        this.saveCart();
+        if (!this.cart.length) { hideModal(); this.render(); } else this.openCart();
+    },
+
+    async placeOrder() {
+        const r = this.rest();
+        if (!r) return;
+        if (!this.custName.trim()) { toast("कृपया अपना नाम लिखें!", "error"); return; }
+        const code = this.getActiveTableCode();
+        if (!code || this.codeInput.trim().toUpperCase() !== code) { toast("गलत या पुराना Daily Code!", "error"); return; }
+
+        const itemsJson = this.cart.map(it => ({
+            menu_item_id: it.menu_item_id, name: it.name, portion: it.portion,
+            quantity: it.qty, unit_price: it.unit_price, subtotal: it.unit_price * it.qty,
+            cooking_note: it.cooking_note || ''
+        }));
+        const totalAmt = itemsJson.reduce((s, x) => s + x.subtotal, 0);
+        const orderNum = "ORD-" + Math.floor(1000 + Math.random() * 9000);
+
+        const { data: created, error } = await sb.from('orders').insert({
+            restaurant_id: r.id, order_number: orderNum, table_number: Number(this.tableNo),
+            customer_name: this.custName.trim(), customer_phone: this.custPhone.trim() || null,
+            status: 'PENDING', total_amount: totalAmt,
+            notes: itemsJson.map(x => x.cooking_note).filter(Boolean).join(' | ') || null,
+            items_json: itemsJson, unique_order_code: code
+        }).select().single();
+
+        if (error) { toast("Order Error: " + error.message, "error"); return; }
+
+        if (created?.id) {
+            const rows = itemsJson.map(it => ({
+                order_id: created.id, menu_item_id: it.menu_item_id, quantity: it.quantity,
+                unit_price: it.unit_price, subtotal: it.subtotal, portion: it.portion,
+                cooking_note: it.cooking_note || null
+            }));
+            await sb.from('order_items').insert(rows);
+        }
+
+        Alarm.ring();
+        this.cart = []; this.saveCart(); hideModal(); this.custTab = 'myorder';
+        await DB.loadAll();
+        toast(`Order ${orderNum} Kitchen में भेजा गया!`);
+        this.render();
+    },
+
+    async sendTableAlert(alertType) {
+        const r = this.rest();
+        if (!r) return;
+        const { error } = await sb.from('orders').insert({
+            restaurant_id: r.id, order_number: "ALT-" + Math.floor(100 + Math.random() * 900),
+            table_number: Number(this.tableNo), customer_name: this.custName.trim() || `Table ${this.tableNo}`,
+            status: 'ALERT', total_amount: 0, alert_type: alertType, items_json: []
+        });
+        if (error) { toast("Alert Error: " + error.message, "error"); return; }
+        Alarm.ring();
+        await DB.loadAll();
+        toast(`${alertType === 'CALL_WAITER' ? 'Waiter' : 'Bill'} alert भेजा गया!`);
+    },
+
+    /* 2. RESTAURANT OWNER DASHBOARD */
+    viewOwner() {
+        if (!this.ownerUnlocked) {
+            const prefillUser = this.savedOwnerUser || this.restUsername || '';
+            return `
+            <div class="max-w-md mx-auto px-4 py-10">
+                <div class="bg-white p-6 rounded-3xl border shadow-xl space-y-4">
+                    <div class="flex gap-2 bg-slate-100 p-1 rounded-xl">
+                        <button onclick="App.ownerAuthMode='login'; App.render()" class="flex-1 py-2 rounded-lg text-xs font-bold ${this.ownerAuthMode==='login'?'bg-white shadow':''}">Login & 6-Digit PIN</button>
+                        <button onclick="App.ownerAuthMode='signup'; App.render()" class="flex-1 py-2 rounded-lg text-xs font-bold ${this.ownerAuthMode==='signup'?'bg-white shadow':''}">Sign-Up (7-Day Trial)</button>
+                    </div>
+                    ${this.ownerAuthMode === 'login' ? `
+                        <input id="ol-user" value="${esc(prefillUser)}" placeholder="Username ID" class="w-full px-3 py-2 border rounded-xl text-sm" />
+                        <input id="ol-pin" type="password" maxlength="6" inputmode="numeric" placeholder="6-Digit Security PIN" class="w-full px-3 py-2 border rounded-xl text-sm font-mono" />
+                        <button onclick="App.ownerLogin()" class="w-full py-2.5 bg-orange-500 text-white rounded-xl font-bold text-sm">Unlock Dashboard</button>
+                        <button onclick="App.ownerForgotPin()" class="w-full text-xs text-slate-500 underline">Forgot PIN / Reset</button>
+                    ` : `
+                        <input id="os-rname" placeholder="Restaurant Name *" class="w-full px-3 py-2 border rounded-xl text-sm" />
+                        <input id="os-oname" placeholder="Owner Name *" class="w-full px-3 py-2 border rounded-xl text-sm" />
+                        <input id="os-user" placeholder="Unique Username (e.g. spicegarden) *" class="w-full px-3 py-2 border rounded-xl text-sm" />
+                        <input id="os-email" placeholder="Email *" class="w-full px-3 py-2 border rounded-xl text-sm" />
+                        <input id="os-pass" type="password" placeholder="Password *" class="w-full px-3 py-2 border rounded-xl text-sm" />
+                        <div class="grid grid-cols-2 gap-2">
+                            <input id="os-pin" maxlength="6" inputmode="numeric" placeholder="6-Digit Owner PIN" class="px-3 py-2 border rounded-xl text-sm font-mono" />
+                            <input id="os-kpin" maxlength="4" inputmode="numeric" placeholder="4-Digit Kitchen PIN" class="px-3 py-2 border rounded-xl text-sm font-mono" />
+                        </div>
+                        <input id="os-ref" placeholder="Referral Code (optional)" class="w-full px-3 py-2 border rounded-xl text-sm" />
+                        <button onclick="App.ownerSignup()" class="w-full py-2.5 bg-emerald-600 text-white rounded-xl font-bold text-sm">Create Account (Free 7-Day Trial)</button>
+                    `}
+                </div>
+            </div>`;
+        }
+
+        const r = this.rest();
+        if (!r) { this.ownerUnlocked = false; return this.viewOwner(); }
+
+        const subActive = DB.isSubscriptionActive(r);
+        const daysLeft = DB.daysLeft(r);
+        const ords = DB.orders.filter(o => o.restaurant_id === r.id && !['REJECTED','ALERT'].includes(o.status));
+        const tod = ords.filter(o => (o.created_at || '').startsWith(todayStr()));
+
+        const itemCount = {};
+        ords.forEach(o => (o.items_json || []).forEach(it => itemCount[it.name] = (itemCount[it.name] || 0) + Number(it.quantity || 1)));
+        const top5 = Object.entries(itemCount).sort((a,b) => b[1]-a[1]).slice(0,5);
+
+        return `
+        <div class="max-w-7xl mx-auto px-4 py-5 pb-20">
+            ${DB.adminSettings.broadcast_notice ? `<div class="mb-3 bg-blue-50 border border-blue-200 text-blue-800 px-4 py-2 rounded-xl text-xs font-bold">📢 ${esc(DB.adminSettings.broadcast_notice)}</div>` : ''}
+            ${daysLeft <= 3 ? `<div class="mb-3 bg-red-50 border border-red-200 text-red-800 px-4 py-2 rounded-xl text-xs font-bold flex justify-between"><span>⚠️ Plan ${daysLeft<=0?'expired (Basic Mode)':'expires in '+daysLeft+' days'}!</span><button onclick="App.openRenewModal()" class="underline">Renew Now</button></div>` : ''}
+
+            <div class="bg-white p-4 rounded-2xl border shadow-sm mb-4 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="font-extrabold text-lg">${esc(r.restaurant_name)} <span class="text-xs text-slate-400">@${esc(r.username)}</span></h2>
+                    <p class="text-xs text-slate-500">Plan: ${esc(r.plan_name || '7-Day Trial')} • Expiry: ${esc(r.sub_expiry || r.trial_ends_at || 'N/A')} • Kitchen PIN: <b>${esc(r.kitchen_pin || '4321')}</b></p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <button onclick="App.toggleOpenClose()" class="px-3 py-1.5 rounded-xl text-xs font-bold text-white ${r.is_open!==false?'bg-emerald-600':'bg-red-600'}">${r.is_open!==false?'OPEN':'CLOSED'}</button>
+                    <button onclick="App.openRenewModal()" class="px-3 py-1.5 bg-orange-100 text-orange-700 rounded-xl text-xs font-bold">Renew</button>
+                    <button onclick="App.ownerUnlocked=false; App.render()" class="px-3 py-1.5 bg-slate-100 rounded-xl text-xs font-bold">Lock</button>
+                </div>
+            </div>
+
+            <div class="flex gap-1.5 overflow-x-auto no-scrollbar mb-4">
+                ${['dashboard','menu','tables','billing','reports','settings'].map(t => `
+                    <button onclick="App.ownerTab='${t}'; App.render()" class="px-3.5 py-2 rounded-xl text-xs font-bold uppercase ${this.ownerTab===t?'bg-slate-900 text-white':'bg-white border text-slate-600'}">${t}</button>
+                `).join('')}
+            </div>
+
+            ${this.ownerTab === 'dashboard' ? `
+                <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+                    <div class="bg-white p-4 rounded-2xl border"><p class="text-xs text-slate-500">Today Sale</p><p class="text-2xl font-extrabold">${tod.length}</p></div>
+                    <div class="bg-white p-4 rounded-2xl border"><p class="text-xs text-slate-500">Today Revenue</p><p class="text-2xl font-extrabold text-emerald-600">${money(tod.reduce((s,o)=>s+Number(o.total_amount||0),0))}</p></div>
+                    <div class="bg-white p-4 rounded-2xl border"><p class="text-xs text-slate-500">Monthly Sale</p><p class="text-2xl font-extrabold">${ords.length}</p></div>
+                    <div class="bg-white p-4 rounded-2xl border"><p class="text-xs text-slate-500">Monthly Revenue</p><p class="text-2xl font-extrabold text-orange-600">${money(ords.reduce((s,o)=>s+Number(o.total_amount||0),0))}</p></div>
+                </div>
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                    <div class="bg-white p-4 rounded-2xl border lg:col-span-2 h-64"><canvas id="ownChart"></canvas></div>
+                    <div class="bg-white p-4 rounded-2xl border">
+                        <h3 class="font-bold text-sm mb-2">Top 5 Dishes</h3>
+                        ${top5.map(([k,v],i)=>`<div class="flex justify-between text-xs py-1.5 border-b"><span>#${i+1} ${esc(k)}</span><b>${v}</b></div>`).join('') || '<p class="text-xs text-slate-400">No data yet</p>'}
+                    </div>
+                </div>
+            ` : this.ownerTab === 'menu' ? `
+                <div class="bg-white rounded-2xl border p-4">
+                    <div class="flex justify-between mb-3"><h3 class="font-bold">Menu CRUD</h3><button onclick="App.openDishModal()" class="px-3 py-1.5 bg-orange-500 text-white rounded-xl text-xs font-bold">+ Add Dish</button></div>
+                    <div class="space-y-2">
+                        ${DB.menuItems.filter(m=>m.restaurant_id===r.id).map(m => `
+                            <div class="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl border text-xs">
+                                <span class="font-bold">${esc(m.name)} (${money(m.half_price ?? m.price)} / ${money(m.price)})</span>
+                                <div class="flex gap-1.5">
+                                    <button onclick="App.toggleMenuAvail(${m.id},${m.is_available!==false})" class="px-2 py-1 rounded-lg font-bold ${m.is_available!==false?'bg-emerald-100 text-emerald-700':'bg-red-100 text-red-700'}">${m.is_available!==false?'In-Stock':'Sold Out'}</button>
+                                    <button onclick="App.openDishModal(${m.id})" class="px-2 py-1 bg-white border rounded-lg">Edit</button>
+                                    <button onclick="App.deleteDish(${m.id})" class="px-2 py-1 bg-red-50 text-red-600 rounded-lg">Del</button>
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            ` : this.ownerTab === 'tables' ? `
+                <div class="bg-white rounded-2xl border p-4">
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-4">
+                        <h3 class="font-bold">Table QR & Daily Unique Codes</h3>
+                        <button onclick="App.generateDailyCodes()" class="px-4 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold">Generate Today's Unique Codes</button>
+                    </div>
+                    <div id="qr-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
+                </div>
+            ` : this.ownerTab === 'billing' ? `
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">${this.renderBillingCards(r, subActive)}</div>
+            ` : this.ownerTab === 'reports' ? `
+                <div class="bg-white rounded-2xl border p-4">
+                    <div class="flex flex-wrap gap-2 mb-3">
+                        <input type="date" value="${this.repStart}" onchange="App.repStart=this.value; App.render()" class="px-3 py-1.5 border rounded-xl text-xs" />
+                        <input type="date" value="${this.repEnd}" onchange="App.repEnd=this.value; App.render()" class="px-3 py-1.5 border rounded-xl text-xs" />
+                        <button onclick="App.exportCSV(ords)" class="px-4 py-1.5 bg-emerald-600 text-white rounded-xl text-xs font-bold">Export CSV</button>
+                        <button onclick="window.print()" class="px-4 py-1.5 bg-slate-900 text-white rounded-xl text-xs font-bold">Print PDF</button>
+                    </div>
+                    <div class="text-xs space-y-1">
+                        ${ords.filter(o => { const d = (o.created_at||'').slice(0,10); return d >= this.repStart && d <= this.repEnd; }).map(o => `
+                            <div class="flex justify-between border-b py-1.5"><span>${esc(o.order_number)} (T${o.table_number}) • ${esc(o.status)}</span><b>${money(o.total_amount)}</b></div>
+                        `).join('')}
+                    </div>
+                </div>
+            ` : `
+                <div class="bg-white rounded-2xl border p-4 max-w-lg space-y-3 text-xs">
+                    <h3 class="font-bold text-sm">Profile, QR & PIN Settings</h3>
+                    <input id="s-name" value="${esc(r.restaurant_name||'')}" placeholder="Restaurant Name" class="w-full px-3 py-2 border rounded-xl" />
+                    <input id="s-addr" value="${esc(r.address||'')}" placeholder="Address" class="w-full px-3 py-2 border rounded-xl" />
+                    <input id="s-logo" value="${esc(r.logo_url||'')}" placeholder="Logo URL" class="w-full px-3 py-2 border rounded-xl" />
+                    <input id="s-upi" value="${esc(r.upi_qr_url||'')}" placeholder="UPI QR Image URL" class="w-full px-3 py-2 border rounded-xl" />
+                    <div class="grid grid-cols-3 gap-2">
+                        <input id="s-tables" type="number" value="${r.total_tables||8}" placeholder="Tables" class="px-3 py-2 border rounded-xl" />
+                        <input id="s-opin" maxlength="6" value="${esc(r.security_pin||r.pin||'123456')}" placeholder="6-Digit PIN" class="px-3 py-2 border rounded-xl font-mono" />
+                        <input id="s-kpin" maxlength="4" value="${esc(r.kitchen_pin||'4321')}" placeholder="4-Digit K-PIN" class="px-3 py-2 border rounded-xl font-mono" />
+                    </div>
+                    <p class="text-[11px] text-slate-500">Direct Kitchen Link: <code>${esc(location.origin + location.pathname)}?rest=${esc(r.username)}&page=kitchen</code></p>
+                    <button onclick="App.saveOwnerSettings()" class="px-4 py-2 bg-slate-900 text-white rounded-xl font-bold">Save Settings</button>
+                </div>
+            `}
+        </div>`;
+    },
+
+    async ownerLogin() {
+        const u = document.getElementById('ol-user').value.trim().toLowerCase();
+        const pin = document.getElementById('ol-pin').value.trim();
+        const r = DB.restaurants.find(x => (x.username || '').toLowerCase() === u);
+        if (!r) { toast("Restaurant username नहीं मिला!", "error"); return; }
+        if (pin !== (r.security_pin || r.pin || '123456')) { toast("गलत 6-Digit PIN!", "error"); return; }
+        this.restUsername = r.username;
+        this.savedOwnerUser = r.username;
+        this.kitchenUserInput = r.username;
+        try { localStorage.setItem('SB_SAVED_OWNER_USER', r.username); } catch (e) {}
+        this.ownerUnlocked = true;
+        this.render();
+    },
+
+    async ownerSignup() {
+        const rname = document.getElementById('os-rname').value.trim();
+        const oname = document.getElementById('os-oname').value.trim();
+        const user = document.getElementById('os-user').value.trim().toLowerCase();
+        const email = document.getElementById('os-email').value.trim();
+        const pass = document.getElementById('os-pass').value.trim();
+        const opin = (document.getElementById('os-pin').value.trim() || '123456').slice(0,6);
+        const kpin = (document.getElementById('os-kpin').value.trim() || '4321').slice(0,4);
+        const ref = document.getElementById('os-ref').value.trim();
+
+        if (!rname || !user || !email) { toast("Required fields भरें!", "error"); return; }
+        const trialDate = new Date(Date.now() + 7 * 86400000).toISOString().slice(0,10);
+
+        const { error } = await sb.from('restaurants').insert({
+            restaurant_name: rname, owner_name: oname || rname, username: user, email,
+            password: pass || '123456', security_pin: opin, pin: opin, kitchen_pin: kpin,
+            plan_name: '7-Day Free Trial', sub_expiry: trialDate,
+            trial_ends_at: new Date(Date.now() + 7 * 86400000).toISOString(),
+            is_active: true, is_open: true, total_tables: 8,
+            referral_code: 'REF-' + randCode(4), referred_by: ref || null
+        });
+        if (error) { toast("Signup Error: " + error.message, "error"); return; }
+        await DB.loadAll();
+        this.restUsername = user;
+        this.savedOwnerUser = user;
+        this.kitchenUserInput = user;
+        try { localStorage.setItem('SB_SAVED_OWNER_USER', user); } catch (e) {}
+        this.ownerUnlocked = true;
+        toast("Account created with 7-Day Free Trial!");
+        this.render();
+    },
+
+    ownerForgotPin() {
+        const currentRest = this.rest();
+        const typedUser = (document.getElementById('ol-user')?.value || this.savedOwnerUser || this.restUsername || '').trim().toLowerCase();
+        const matchedRest = DB.restaurants.find(x => (x.username || '').toLowerCase() === typedUser) || currentRest;
+        this.resetFlow = {
+            step: 'email',
+            email: matchedRest?.email || '',
+            username: typedUser,
+            otp: '',
+            sentOtp: '',
+            verified: false
+        };
+        this.renderResetModal();
+    },
+
+    renderResetModal() {
+        const f = this.resetFlow;
+        const body = f.step === 'email' ? `
+            <h3 class="font-extrabold text-lg mb-1">Forgot PIN / Reset</h3>
+            <p class="text-xs text-slate-500 mb-3">Registered email daalein — OTP verification ke baad naya 6-digit PIN banega.</p>
+            <div class="space-y-2.5 text-xs">
+                <input id="fp-email" value="${esc(f.email)}" placeholder="Registered Email *" class="w-full px-3 py-2.5 border rounded-xl" />
+                <input id="fp-user" value="${esc(f.username)}" placeholder="Username (optional)" class="w-full px-3 py-2.5 border rounded-xl" />
+                <button onclick="App.sendResetOtp()" class="w-full py-2.5 bg-orange-500 text-white rounded-xl font-bold">Send OTP</button>
+            </div>
+        ` : f.step === 'otp' ? `
+            <h3 class="font-extrabold text-lg mb-1">Verify OTP</h3>
+            <p class="text-xs text-slate-500 mb-3">OTP bheja gaya: <b>${esc(f.email)}</b></p>
+            <div class="space-y-2.5 text-xs">
+                <input id="fp-otp" maxlength="6" inputmode="numeric" placeholder="6-Digit OTP" class="w-full px-3 py-2.5 border rounded-xl font-mono text-center tracking-widest" />
+                <button onclick="App.verifyResetOtp()" class="w-full py-2.5 bg-emerald-600 text-white rounded-xl font-bold">Verify OTP</button>
+                <button onclick="App.resetFlow.step='email'; App.renderResetModal()" class="w-full text-slate-500 underline">Change Email</button>
+            </div>
+        ` : `
+            <h3 class="font-extrabold text-lg mb-1">Create New 6-Digit PIN</h3>
+            <p class="text-xs text-slate-500 mb-3">OTP verified. Apna naya security PIN set karein.</p>
+            <div class="space-y-2.5 text-xs">
+                <input id="fp-pin1" type="password" maxlength="6" inputmode="numeric" placeholder="New 6-Digit PIN *" class="w-full px-3 py-2.5 border rounded-xl font-mono" />
+                <input id="fp-pin2" type="password" maxlength="6" inputmode="numeric" placeholder="Confirm 6-Digit PIN *" class="w-full px-3 py-2.5 border rounded-xl font-mono" />
+                <button onclick="App.saveNewPin()" class="w-full py-2.5 bg-slate-900 text-white rounded-xl font-bold">Save New PIN</button>
+            </div>
+        `;
+        showModal(body);
+    },
+
+    async sendResetOtp() {
+        const email = (document.getElementById('fp-email')?.value || '').trim().toLowerCase();
+        const username = (document.getElementById('fp-user')?.value || '').trim().toLowerCase();
+        if (!email) { toast("Registered email daalein!", "error"); return; }
+
+        const r = DB.restaurants.find(x =>
+            (x.email || '').toLowerCase() === email && (!username || (x.username || '').toLowerCase() === username)
+        );
+        if (!r) { toast("Is email se koi restaurant nahi mila!", "error"); return; }
+
+        this.resetFlow.email = email;
+        this.resetFlow.username = r.username;
+
+        const { error } = await sb.auth.signInWithOtp({
+            email,
+            options: { shouldCreateUser: false }
+        });
+
+        if (error) {
+            this.resetFlow.sentOtp = String(Math.floor(100000 + Math.random() * 900000));
+            toast(`Demo OTP: ${this.resetFlow.sentOtp}`, "info");
+        } else {
+            this.resetFlow.sentOtp = '';
+            toast("Email par OTP bhej diya gaya hai!", "success");
+        }
+        this.resetFlow.step = 'otp';
+        this.renderResetModal();
+    },
+
+    async verifyResetOtp() {
+        const code = (document.getElementById('fp-otp')?.value || '').trim();
+        if (!code) { toast("OTP daalein!", "error"); return; }
+
+        if (this.resetFlow.sentOtp) {
+            if (code !== this.resetFlow.sentOtp) { toast("Galat OTP!", "error"); return; }
+        } else {
+            const { error } = await sb.auth.verifyOtp({
+                email: this.resetFlow.email,
+                token: code,
+                type: 'email'
+            });
+            if (error) { toast("OTP verify nahi hua: " + error.message, "error"); return; }
+        }
+
+        this.resetFlow.verified = true;
+        this.resetFlow.step = 'newpin';
+        this.renderResetModal();
+    },
+
+    async saveNewPin() {
+        if (!this.resetFlow.verified) { toast("Pehle OTP verify karein!", "error"); return; }
+        const p1 = (document.getElementById('fp-pin1')?.value || '').trim();
+        const p2 = (document.getElementById('fp-pin2')?.value || '').trim();
+        if (!/^\d{6}$/.test(p1)) { toast("PIN exact 6 digits ka hona chahiye!", "error"); return; }
+        if (p1 !== p2) { toast("Dono PIN match nahi kar rahe!", "error"); return; }
+
+        const r = DB.restaurants.find(x =>
+            x.username === this.resetFlow.username || (x.email || '').toLowerCase() === this.resetFlow.email
+        );
+        if (!r) { toast("Restaurant nahi mila!", "error"); return; }
+
+        const { error } = await sb.from('restaurants')
+            .update({ security_pin: p1, pin: p1 })
+            .eq('id', r.id);
+        if (error) { toast("PIN update error: " + error.message, "error"); return; }
+
+        await DB.loadAll();
+        this.restUsername = r.username;
+        this.savedOwnerUser = r.username;
+        try { localStorage.setItem('SB_SAVED_OWNER_USER', r.username); } catch (e) {}
+        this.ownerUnlocked = false;
+        hideModal();
+        toast("Naya 6-Digit PIN save ho gaya! Ab login karein.", "success");
+        this.render();
+    },
+
+    async toggleOpenClose() {
+        const r = this.rest();
+        await sb.from('restaurants').update({ is_open: r.is_open === false ? true : false }).eq('id', r.id);
+        await DB.loadAll(); this.render();
+    },
+
+    async saveOwnerSettings() {
+        const r = this.rest();
+        const opin = document.getElementById('s-opin').value.trim();
+        const kpin = document.getElementById('s-kpin').value.trim();
+        const { error } = await sb.from('restaurants').update({
+            restaurant_name: document.getElementById('s-name').value.trim(),
+            address: document.getElementById('s-addr').value.trim(),
+            logo_url: document.getElementById('s-logo').value.trim(),
+            upi_qr_url: document.getElementById('s-upi').value.trim(),
+            total_tables: Number(document.getElementById('s-tables').value || 8),
+            security_pin: opin, pin: opin, kitchen_pin: kpin
+        }).eq('id', r.id);
+        if (error) { toast("Save Error: " + error.message, "error"); return; }
+        await DB.loadAll(); toast("Settings saved!"); this.render();
+    },
+
+    drawChart() {
+        const c = document.getElementById('ownChart'); if (!c) return;
+        if (this.chart) this.chart.destroy();
+        this.chart = new Chart(c, {
+            type: 'line',
+            data: { labels: ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'], datasets: [{ label: 'Revenue', data: [1200,2100,1800,3200,4500,6100,5400], borderColor: '#f97316', fill: true, backgroundColor: 'rgba(249,115,22,0.12)' }] },
+            options: { responsive: true, maintainAspectRatio: false }
+        });
+    },
+
+    drawQRs() {
+        const g = document.getElementById('qr-grid'); if (!g) return; g.innerHTML = '';
+        const r = this.rest();
+        const count = Number(r.total_tables || 8);
+        for (let i = 1; i <= count; i++) {
+            const codeRow = DB.tableCodes.find(c => c.rest_id === r.username && Number(c.table_no) === i);
+            const d = document.createElement('div');
+            d.className = "bg-slate-50 border p-3 rounded-xl flex flex-col items-center";
+            d.innerHTML = `<span class="text-xs font-bold mb-1">Table ${i}</span><div id="qr-${i}" class="bg-white p-1.5 rounded-lg border mb-1"></div><span class="font-mono font-bold text-orange-600 text-xs">${esc(codeRow?.code || '----')}</span>`;
+            g.appendChild(d);
+            try { new QRCode(document.getElementById(`qr-${i}`), { text: `${location.origin}${location.pathname}?rest=${encodeURIComponent(r.username)}&table=${i}`, width: 88, height: 88 }); } catch (e) {}
+        }
+    },
+
+    async generateDailyCodes() {
+        const r = this.rest();
+        const count = Number(r.total_tables || 8);
+        const today = todayStr();
+        const expires = new Date(Date.now() + 24 * 3600000).toISOString();
+        const rows = Array.from({ length: count }, (_, idx) => ({
+            rest_id: r.username, table_no: idx + 1, code: randCode(5), code_date: today, expires_at: expires
+        }));
+        const { error } = await sb.from('table_codes').upsert(rows, { onConflict: 'rest_id,table_no,code_date' });
+        if (error) { toast("Code Error: " + error.message, "error"); return; }
+        await DB.loadAll(); toast("Today's Unique Codes generated!"); this.render();
+    },
+
+    openDishModal(id = null) {
+        const m = id ? DB.menuItems.find(x => x.id === id) : { name: '', description: '', category: 'Veg', price: 180, half_price: 100, is_veg: true, is_bestseller: false, image_url: '' };
+        showModal(`
+            <h3 class="font-bold mb-3">${id?'Edit':'Add'} Dish</h3>
+            <div class="space-y-2 text-xs">
+                <input id="dm-name" value="${esc(m.name||'')}" placeholder="Dish Name *" class="w-full px-3 py-2 border rounded-xl" />
+                <input id="dm-desc" value="${esc(m.description||'')}" placeholder="Description" class="w-full px-3 py-2 border rounded-xl" />
+                <div class="grid grid-cols-2 gap-2">
+                    <input id="dm-half" type="number" value="${m.half_price??''}" placeholder="Half ₹" class="px-3 py-2 border rounded-xl" />
+                    <input id="dm-full" type="number" value="${m.price||''}" placeholder="Full ₹ *" class="px-3 py-2 border rounded-xl" />
+                </div>
+                <select id="dm-cat" class="w-full px-3 py-2 border rounded-xl">
+                    <option value="Veg" ${m.is_veg!==false && !(m.category||'').toLowerCase().includes('jain')?'selected':''}>Pure Veg</option>
+                    <option value="Non-Veg" ${m.is_veg===false?'selected':''}>Non-Veg</option>
+                    <option value="Jain" ${(m.category||'').toLowerCase().includes('jain')?'selected':''}>Jain</option>
+                </select>
+                <input id="dm-img" value="${esc(m.image_url||'')}" placeholder="Image URL" class="w-full px-3 py-2 border rounded-xl" />
+                <label class="flex items-center gap-2"><input id="dm-best" type="checkbox" ${m.is_bestseller?'checked':''} /> Bestseller</label>
+                <button onclick="App.saveDish(${id||'null'})" class="w-full py-2.5 bg-orange-500 text-white rounded-xl font-bold">Save Dish</button>
+            </div>
+        `);
+    },
+
+    async saveDish(id) {
+        const r = this.rest();
+        const cat = document.getElementById('dm-cat').value;
+        const payload = {
+            restaurant_id: r.id, name: document.getElementById('dm-name').value.trim(),
+            description: document.getElementById('dm-desc').value.trim() || null,
+            category: cat, is_veg: cat !== 'Non-Veg', is_bestseller: document.getElementById('dm-best').checked,
+            half_price: document.getElementById('dm-half').value ? Number(document.getElementById('dm-half').value) : null,
+            price: Number(document.getElementById('dm-full').value || 0),
+            image_url: document.getElementById('dm-img').value.trim() || null, is_available: true
+        };
+        const res = id ? await sb.from('menu_items').update(payload).eq('id', id) : await sb.from('menu_items').insert(payload);
+        if (res.error) { toast("Dish Error: " + res.error.message, "error"); return; }
+        await DB.loadAll(); hideModal(); toast("Dish saved!"); this.render();
+    },
+
+    async toggleMenuAvail(id, current) {
+        await sb.from('menu_items').update({ is_available: !current }).eq('id', id);
+        await DB.loadAll(); this.render();
+    },
+
+    async deleteDish(id) {
+        await sb.from('menu_items').delete().eq('id', id);
+        await DB.loadAll(); toast("Deleted"); this.render();
+    },
+
+    renderBillingCards(r, subActive) {
+        const openOrders = DB.orders.filter(o => o.restaurant_id === r.id && !['REJECTED','ALERT','BILLED'].includes(o.status));
+        const byT = {};
+        openOrders.forEach(o => (byT[o.table_number] = byT[o.table_number] || []).push(o));
+        return Object.keys(byT).map(t => {
+            const sub = byT[t].reduce((s, o) => s + Number(o.total_amount || 0), 0);
+            return `
+            <div class="bg-white p-4 rounded-2xl border space-y-2">
+                <div class="flex justify-between font-bold"><span>Table ${t}</span><span>${money(sub)}</span></div>
+                <div class="grid grid-cols-2 gap-2">
+                    <button onclick="App.settleTable(${r.id},${t},'Cash')" class="py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-bold">Cash Settle</button>
+                    <button onclick="App.settleTable(${r.id},${t},'Online')" class="py-1.5 bg-blue-600 text-white rounded-lg text-xs font-bold">Online Settle</button>
+                    <button ${!subActive?'disabled':''} onclick="App.printThermal(${r.id},${t},${sub})" class="py-1.5 bg-slate-100 rounded-lg text-xs font-bold ${!subActive?'opacity-50':''}">58/80mm Print</button>
+                    <button ${!subActive?'disabled':''} onclick="App.waBill(${r.id},${t},${sub})" class="py-1.5 bg-green-100 text-green-800 rounded-lg text-xs font-bold ${!subActive?'opacity-50':''}">WhatsApp Bill</button>
+                </div>
+            </div>`;
+        }).join('') || '<p class="text-xs text-slate-400">कोई unsettled table नहीं है।</p>';
+    },
+
+    async settleTable(restId, tableNo, mode) {
+        await sb.from('orders').update({ status: 'BILLED', payment_mode: mode, gst_percent: 0 }).eq('restaurant_id', restId).eq('table_number', tableNo).neq('status', 'REJECTED');
+        await DB.loadAll(); toast(`Table ${tableNo} settled (${mode})!`); this.render();
+    },
+
+    printThermal(restId, tableNo, sub) {
+        const r = this.rest();
+        const area = document.getElementById('thermal-receipt');
+        area.innerHTML = `<div style="text-align:center"><h3>${esc(r.restaurant_name)}</h3><p>Table ${tableNo}</p><hr/><h2>TOTAL: ${money(sub)}</h2><p>Thank You!</p></div>`;
+        area.classList.remove('hidden'); window.print(); area.classList.add('hidden');
+    },
+
+    waBill(restId, tableNo, sub) {
+        const r = this.rest();
+        window.open(`https://wa.me/?text=${encodeURIComponent(`*${r.restaurant_name}*\nTable ${tableNo} Bill: ${money(sub)}\nThank you!`)}`, '_blank');
+    },
+
+    exportCSV(ords) {
+        const csv = "OrderNumber,Table,Status,Amount,CreatedAt\n" + ords.map(o => `${o.order_number},${o.table_number},${o.status},${o.total_amount},${o.created_at}`).join("\n");
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+        a.download = "scanbite_report.csv"; a.click();
+    },
+
+    openRenewModal() {
+        const r = this.rest();
+        const plansHtml = DB.plans.map(p => `<option value="${p.id}">${esc(p.plan_name)} — ${money(p.price)} (${p.duration_days}d)</option>`).join('');
+        showModal(`
+            <h3 class="font-bold mb-2">Renew Subscription</h3>
+            <img src="${esc(DB.adminSettings.payment_qr_url || 'https://placehold.co/180x180?text=UPI+QR')}" class="w-36 h-36 mx-auto border rounded-xl mb-2 object-contain" />
+            <p class="text-center text-xs text-slate-600 mb-2">UPI: <b>${esc(DB.adminSettings.upi_id || 'admin@upi')}</b></p>
+            <select id="ren-plan" class="w-full px-3 py-2 border rounded-xl text-xs mb-2">${plansHtml || '<option value="">Default Plan</option>'}</select>
+            <input id="ren-utr" placeholder="UTR / Transaction ID *" class="w-full px-3 py-2 border rounded-xl text-xs mb-2" />
+            <button onclick="App.submitRenewal('${r.id}')" class="w-full py-2.5 bg-emerald-600 text-white rounded-xl font-bold text-xs">Submit for Approval</button>
+        `);
+    },
+
+    async submitRenewal(restId) {
+        const planId = document.getElementById('ren-plan').value || null;
+        const utr = document.getElementById('ren-utr').value.trim();
+        if (!utr) { toast("UTR डालें!", "error"); return; }
+        const { error } = await sb.from('subscription_requests').insert({ restaurant_id: restId, plan_id: planId, utr_number: utr, status: 'PENDING' });
+        if (error) { toast("Error: " + error.message, "error"); return; }
+        await DB.loadAll(); hideModal(); toast("Payment request submitted!");
+    },
+
+    /* 3. COOKER / KITCHEN DISPLAY */
+    viewKitchen() {
+        const needsUser = !this.savedOwnerUser || this.kitchenNeedsUser;
+        const targetRest = needsUser
+            ? DB.restaurants.find(x => (x.username || '').toLowerCase() === (this.kitchenUserInput || '').trim().toLowerCase())
+            : this.rest();
+
+        if (!this.kitchenUnlocked || !targetRest) {
+            return `
+            <div class="min-h-[80vh] bg-slate-900 flex items-center justify-center p-4">
+                <div class="bg-slate-800 p-6 rounded-3xl text-center text-white max-w-xs w-full space-y-3">
+                    <h2 class="font-extrabold text-lg">Kitchen Access</h2>
+                    <p class="text-xs text-slate-400">${needsUser ? 'Dusre phone se Username + 4-Digit PIN daalein' : esc(targetRest?.restaurant_name || '')}</p>
+                    ${needsUser ? `
+                        <input id="ku-user" value="${esc(this.kitchenUserInput)}" oninput="App.kitchenUserInput=this.value" placeholder="Restaurant Username *" class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-sm font-mono" />
+                    ` : `
+                        <p class="text-xs text-orange-300 font-mono">@${esc(this.savedOwnerUser)}</p>
+                    `}
+                    <input id="ku-pin" type="password" maxlength="4" inputmode="numeric" oninput="App.kitchenPinInput=this.value" placeholder="4-Digit PIN" class="w-full text-center text-2xl py-2 bg-slate-900 border border-slate-700 rounded-xl font-mono" />
+                    <button onclick="App.unlockKitchen()" class="w-full py-2.5 bg-orange-500 rounded-xl font-bold text-sm">Unlock Kitchen</button>
+                    <button onclick="App.kitchenNeedsUser=!App.kitchenNeedsUser; App.render()" class="w-full text-[11px] text-slate-400 underline">${needsUser ? 'Use Saved Owner Phone' : 'Switch Restaurant / Other Phone'}</button>
+                </div>
+            </div>`;
+        }
+
+        const r = targetRest;
+        const alerts = DB.orders.filter(o => o.restaurant_id === r.id && o.status === 'ALERT' && o.alert_type);
+        const live = DB.orders.filter(o => o.restaurant_id === r.id && ['PENDING','ACCEPTED','READY'].includes(o.status));
+        const hist = DB.orders.filter(o => o.restaurant_id === r.id && ['SERVED','BILLED','REJECTED'].includes(o.status));
+
+        const agg = {};
+        live.forEach(o => (o.items_json || []).forEach(it => {
+            const k = `${it.name} (${it.portion})`;
+            agg[k] = (agg[k] || 0) + Number(it.quantity || 1);
+        }));
+
+        return `
+        <div class="min-h-[calc(100vh-4rem)] bg-slate-900 text-white p-4">
+            <div class="max-w-7xl mx-auto">
+                <div class="flex flex-wrap justify-between items-center gap-2 mb-4">
+                    <h2 class="font-extrabold text-lg">🔥 Kitchen Display — ${esc(r.restaurant_name)}</h2>
+                    <div class="flex gap-2">
+                        <button onclick="App.kitchenTab='live'; App.render()" class="px-3 py-1.5 rounded-xl text-xs font-bold ${this.kitchenTab==='live'?'bg-orange-500':'bg-slate-800'}">Live (${live.length})</button>
+                        <button onclick="App.kitchenTab='history'; App.render()" class="px-3 py-1.5 rounded-xl text-xs font-bold ${this.kitchenTab==='history'?'bg-orange-500':'bg-slate-800'}">History (${hist.length})</button>
+                        <button onclick="App.kitchenTab='menu'; App.render()" class="px-3 py-1.5 rounded-xl text-xs font-bold ${this.kitchenTab==='menu'?'bg-orange-500':'bg-slate-800'}">Kitchen Menu</button>
+                        <button onclick="Alarm.ring()" class="px-3 py-1.5 bg-slate-800 rounded-xl text-xs font-bold">🔔 Alarm</button>
+                        <button onclick="App.kitchenUnlocked=false; App.render()" class="px-3 py-1.5 bg-slate-800 rounded-xl text-xs font-bold">Lock</button>
+                    </div>
+                </div>
+
+                ${alerts.map(a => `
+                    <div class="mb-2 bg-red-600 p-3 rounded-xl flex justify-between urgent-pulse font-bold text-xs">
+                        <span>🚨 Table ${a.table_number}: ${esc(a.alert_type)}</span>
+                        <button onclick="App.resolveAlert(${a.id})" class="bg-white text-red-700 px-2.5 py-1 rounded">Done</button>
+                    </div>
+                `).join('')}
+
+                <div class="bg-slate-800 p-3 rounded-xl mb-4 text-xs">
+                    <span class="font-bold text-orange-400">Total Running Items:</span>
+                    ${Object.entries(agg).map(([k,v]) => `<span class="ml-2 px-2 py-0.5 bg-slate-900 rounded">${esc(k)}: <b>${v}</b></span>`).join('') || ' None'}
+                </div>
+
+                ${this.kitchenTab === 'live' ? `
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        ${live.map(o => `
+                            <div class="bg-slate-800 border border-slate-700 p-4 rounded-2xl">
+                                <div class="flex justify-between font-bold text-xs mb-2">
+                                    <span class="bg-orange-500 px-2 py-0.5 rounded">Table ${o.table_number}</span>
+                                    <span>${esc(o.order_number || o.id)} • ${esc(o.status)}</span>
+                                </div>
+                                ${(o.items_json||[]).map(it => `
+                                    <p class="text-sm font-bold">${it.quantity}x ${esc(it.name)} (${esc(it.portion)}) ${it.cooking_note?`<br/><span class="text-xs text-amber-300">Note: ${esc(it.cooking_note)}</span>`:''}</p>
+                                `).join('')}
+                                <div class="mt-3 flex gap-1.5">
+                                    ${o.status==='PENDING' ? [10,15,20].map(m => `<button onclick="App.acceptOrder(${o.id},${m})" class="flex-1 py-1.5 bg-emerald-600 rounded text-xs font-bold">${m}m</button>`).join('') + `<button onclick="App.rejectOrder(${o.id})" class="px-2 py-1.5 bg-red-600 rounded text-xs font-bold">Reject</button>`
+                                    : o.status==='ACCEPTED' ? `<button onclick="App.updateOrderStatus(${o.id},'READY')" class="w-full py-2 bg-blue-600 rounded text-xs font-bold">Order Ready</button>`
+                                    : `<button onclick="App.updateOrderStatus(${o.id},'SERVED')" class="w-full py-2 bg-emerald-600 rounded text-xs font-bold">Served</button>`}
+                                </div>
+                            </div>
+                        `).join('') || '<p class="text-slate-500 text-xs">कोई live order नहीं है।</p>'}
+                    </div>
+                ` : this.kitchenTab === 'history' ? `
+                    <div class="space-y-2 text-xs">
+                        ${hist.map(o => `<div class="bg-slate-800 p-3 rounded-xl flex justify-between"><span>${esc(o.order_number)} • Table ${o.table_number} • ${esc(o.status)}</span><b>${money(o.total_amount)}</b></div>`).join('')}
+                    </div>
+                ` : `
+                    <div class="bg-slate-800 p-4 rounded-2xl space-y-2 text-xs">
+                        <div class="flex justify-between mb-2"><span class="font-bold">Kitchen Menu Control (No Permanent Delete)</span><button onclick="App.openDishModal()" class="px-3 py-1 bg-orange-500 rounded font-bold">+ Add Special</button></div>
+                        ${DB.menuItems.filter(m=>m.restaurant_id===r.id).map(m => `
+                            <div class="flex justify-between items-center bg-slate-900 p-2.5 rounded-xl">
+                                <span>${esc(m.name)} (${money(m.price)})</span>
+                                <div class="flex gap-2">
+                                    <button onclick="App.toggleMenuAvail(${m.id},${m.is_available!==false})" class="px-2 py-1 rounded font-bold ${m.is_available!==false?'bg-emerald-600':'bg-red-600'}">${m.is_available!==false?'ON':'OFF'}</button>
+                                    <button onclick="App.openDishModal(${m.id})" class="px-2 py-1 bg-slate-700 rounded">Edit</button>
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                `}
+            </div>
+        </div>`;
+    },
+
+    unlockKitchen() {
+        const needsUser = !this.savedOwnerUser || this.kitchenNeedsUser;
+        const user = needsUser
+            ? (document.getElementById('ku-user')?.value || this.kitchenUserInput || '').trim().toLowerCase()
+            : (this.savedOwnerUser || this.restUsername || '').trim().toLowerCase();
+        const pin = (document.getElementById('ku-pin')?.value || this.kitchenPinInput || '').trim();
+
+        const targetRest = DB.restaurants.find(x => (x.username || '').toLowerCase() === user);
+        if (!targetRest) { toast("Restaurant username nahi mila!", "error"); return; }
+        if (pin !== (targetRest.kitchen_pin || '4321')) { toast("Wrong 4-Digit Kitchen PIN!", "error"); return; }
+
+        this.restUsername = targetRest.username;
+        this.kitchenUserInput = targetRest.username;
+        this.kitchenPinInput = '';
+        this.kitchenUnlocked = true;
+        Alarm.ring();
+        this.render();
+    },
+
+    async acceptOrder(id, mins) {
+        await sb.from('orders').update({ status: 'ACCEPTED', prep_time_minutes: mins, accepted_at: new Date().toISOString() }).eq('id', id);
+        await DB.loadAll(); this.render();
+    },
+    async rejectOrder(id) {
+        await sb.from('orders').update({ status: 'REJECTED', reject_reason: 'Out of Stock / Sold Out' }).eq('id', id);
+        await DB.loadAll(); this.render();
+    },
+    async updateOrderStatus(id, status) {
+        await sb.from('orders').update({ status }).eq('id', id);
+        await DB.loadAll(); this.render();
+    },
+    async resolveAlert(id) {
+        const { error } = await sb.from('orders').update({ status: 'SERVED', alert_type: null }).eq('id', id);
+        if (error) { toast('Alert Error: ' + error.message, 'error'); return; }
+        await DB.loadAll();
+        this.render();
+    },
+
+    /* 4. PRIVATE SUPER ADMIN PANEL (#admin / ?page=admin) */
+    viewAdmin() {
+        if (!this.adminUnlocked) {
+            return `
+            <div class="min-h-screen bg-slate-950 flex items-center justify-center p-4">
+                <div class="bg-slate-900 p-6 rounded-3xl text-white max-w-sm w-full border border-slate-800">
+                    <h2 class="font-extrabold text-xl mb-1">Super Admin</h2>
+                    <p class="text-xs text-slate-400 mb-4">${esc(DB.adminSettings.admin_email || 'admin@scanbite.in')}</p>
+                    <input id="ae" placeholder="Admin Email" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-sm mb-2" />
+                    <input id="ap" type="password" placeholder="Password" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-sm mb-3" />
+                    <button onclick="App.adminLogin()" class="w-full py-2.5 bg-indigo-600 rounded-xl font-bold text-sm">Login</button>
+                </div>
+            </div>`;
+        }
+
+        const totalRev = DB.orders.filter(o => !['REJECTED','ALERT'].includes(o.status)).reduce((s,o)=>s+Number(o.total_amount||0),0);
+
+        return `
+        <div class="min-h-screen bg-slate-950 text-white p-6">
+            <div class="max-w-6xl mx-auto space-y-5">
+                <div class="flex flex-wrap justify-between items-center gap-2">
+                    <h2 class="font-extrabold text-2xl text-indigo-400">Super Admin Panel</h2>
+                    <div class="flex gap-2">
+                        <button onclick="App.adminTab='dashboard'; App.render()" class="px-3 py-1.5 bg-slate-800 rounded-xl text-xs font-bold">Users</button>
+                        <button onclick="App.adminTab='plans'; App.render()" class="px-3 py-1.5 bg-slate-800 rounded-xl text-xs font-bold">Plans & Approvals</button>
+                        <button onclick="App.adminTab='broadcast'; App.render()" class="px-3 py-1.5 bg-slate-800 rounded-xl text-xs font-bold">Broadcast & QR</button>
+                        <button onclick="App.adminUnlocked=false; window.location.hash=''; App.go('customer')" class="px-3 py-1.5 bg-red-600 rounded-xl text-xs font-bold">Exit</button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-3 gap-3">
+                    <div class="bg-slate-900 p-4 rounded-2xl border border-slate-800"><p class="text-xs text-slate-400">Restaurants</p><p class="text-2xl font-extrabold">${DB.restaurants.length}</p></div>
+                    <div class="bg-slate-900 p-4 rounded-2xl border border-slate-800"><p class="text-xs text-slate-400">GMV Orders</p><p class="text-2xl font-extrabold text-emerald-400">${money(totalRev)}</p></div>
+                    <div class="bg-slate-900 p-4 rounded-2xl border border-slate-800"><p class="text-xs text-slate-400">Pending UTR</p><p class="text-2xl font-extrabold text-amber-400">${DB.requests.filter(x=>x.status==='PENDING').length}</p></div>
+                </div>
+
+                ${this.adminTab === 'dashboard' ? `
+                    <div class="bg-slate-900 p-4 rounded-2xl border border-slate-800 space-y-2 text-xs">
+                        <h3 class="font-bold text-sm mb-2">Restaurants & Referrals</h3>
+                        ${DB.restaurants.map(r => `
+                            <div class="flex flex-wrap justify-between items-center gap-2 py-2 border-b border-slate-800">
+                                <span><b>${esc(r.restaurant_name)}</b> (@${esc(r.username)}) • Ref: ${esc(r.referral_code||'-')} • Exp: ${esc(r.sub_expiry||'-')}</span>
+                                <div class="flex flex-wrap gap-1.5">
+                                    <button onclick="App.giftDays('${r.id}',30)" class="px-2 py-1 bg-indigo-600 rounded font-bold">+30d Gift</button>
+                                    <button onclick="App.openEditRestaurantModal('${r.id}')" class="px-2 py-1 bg-amber-500 text-white rounded font-bold">Edit / Reset</button>
+                                    <button onclick="App.toggleBlock('${r.id}',${r.is_active!==false})" class="px-2 py-1 rounded font-bold ${r.is_active!==false?'bg-red-600':'bg-emerald-600'}">${r.is_active!==false?'Block':'Unblock'}</button>
+                                    <button onclick="App.deleteRestaurant('${r.id}','${esc(r.username)}')" class="px-2 py-1 bg-rose-700 text-white rounded font-bold">Delete</button>
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                ` : this.adminTab === 'plans' ? `
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                        <div class="bg-slate-900 p-4 rounded-2xl border border-slate-800 space-y-2">
+                            <h3 class="font-bold text-sm">Subscription Plans</h3>
+                            ${DB.plans.map(p => `
+                                <div class="flex justify-between items-center gap-2 py-1.5 border-b border-slate-800">
+                                    <span>${esc(p.plan_name)} (${p.duration_days}d) • <b>${money(p.price)}</b></span>
+                                    <div class="flex gap-1.5">
+                                        <button onclick="App.openEditPlanModal('${p.id}')" class="px-2 py-0.5 bg-slate-700 rounded font-bold">Edit</button>
+                                        <button onclick="App.deletePlan('${p.id}','${esc(p.plan_name)}')" class="px-2 py-0.5 bg-red-600 rounded font-bold">Del</button>
+                                    </div>
+                                </div>
+                            `).join('')}
+                            <div class="flex gap-2 pt-2">
+                                <input id="np-name" placeholder="Name" class="flex-1 px-2 py-1.5 bg-slate-950 border border-slate-700 rounded" />
+                                <input id="np-price" type="number" placeholder="Price" class="w-20 px-2 py-1.5 bg-slate-950 border border-slate-700 rounded" />
+                                <input id="np-days" type="number" placeholder="Days" class="w-20 px-2 py-1.5 bg-slate-950 border border-slate-700 rounded" />
+                                <button onclick="App.addPlan()" class="px-3 py-1.5 bg-emerald-600 rounded font-bold">Add</button>
+                            </div>
+                        </div>
+                        <div class="bg-slate-900 p-4 rounded-2xl border border-slate-800 space-y-2">
+                            <h3 class="font-bold text-sm">UTR Payment Approvals</h3>
+                            ${DB.requests.map(req => `
+                                <div class="flex justify-between items-center py-1.5 border-b border-slate-800">
+                                    <span>UTR: <b>${esc(req.utr_number)}</b> (${esc(req.status)})</span>
+                                    ${req.status==='PENDING' ? `<div class="flex gap-1"><button onclick="App.approveReq('${req.id}','${req.restaurant_id}')" class="px-2 py-1 bg-emerald-600 rounded font-bold">Approve</button><button onclick="App.rejectReq('${req.id}')" class="px-2 py-1 bg-red-600 rounded font-bold">Reject</button></div>` : ''}
+                                </div>
+                            `).join('') || '<p class="text-slate-500">No requests</p>'}
+                        </div>
+                    </div>
+                ` : `
+                    <div class="bg-slate-900 p-4 rounded-2xl border border-slate-800 space-y-3 text-xs max-w-lg">
+                        <h3 class="font-bold text-sm">Broadcast Notice & Admin UPI QR</h3>
+                        <input id="bn" value="${esc(DB.adminSettings.broadcast_notice||'')}" placeholder="Broadcast Notice" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl" />
+                        <input id="aupi" value="${esc(DB.adminSettings.upi_id||'')}" placeholder="Admin UPI ID" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl" />
+                        <input id="aqr" value="${esc(DB.adminSettings.payment_qr_url||'')}" placeholder="Admin QR Image URL" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl" />
+                        <button onclick="App.saveAdminSettings()" class="px-4 py-2 bg-indigo-600 rounded-xl font-bold">Save & Broadcast</button>
+                    </div>
+                `}
+            </div>
+        </div>`;
+    },
+
+    adminLogin() {
+        const em = document.getElementById('ae').value.trim();
+        const pw = document.getElementById('ap').value.trim();
+        if (em === (DB.adminSettings.admin_email || 'admin@scanbite.in') && pw === (DB.adminSettings.admin_password || 'admin123')) {
+            this.adminUnlocked = true; this.render();
+        } else toast("Invalid Admin credentials!", "error");
+    },
+    async giftDays(id, days) {
+        const exp = new Date(Date.now() + days * 86400000).toISOString().slice(0,10);
+        await sb.from('restaurants').update({ plan_name: 'Gifted Pro', sub_expiry: exp, is_active: true }).eq('id', id);
+        await DB.loadAll(); toast(`Gifted +${days} days!`); this.render();
+    },
+    async toggleBlock(id, active) {
+        await sb.from('restaurants').update({ is_active: !active }).eq('id', id);
+        await DB.loadAll(); this.render();
+    },
+    openEditRestaurantModal(id) {
+        const r = DB.restaurants.find(x => String(x.id) === String(id));
+        if (!r) { toast("Restaurant nahi mila!", "error"); return; }
+        showModal(`
+            <h3 class="font-extrabold text-lg mb-3 text-slate-900">Edit Restaurant (@${esc(r.username)})</h3>
+            <div class="space-y-2.5 text-xs text-slate-800">
+                <input id="er-name" value="${esc(r.restaurant_name||'')}" placeholder="Restaurant Name *" class="w-full px-3 py-2 border rounded-xl" />
+                <input id="er-owner" value="${esc(r.owner_name||'')}" placeholder="Owner Name" class="w-full px-3 py-2 border rounded-xl" />
+                <input id="er-email" value="${esc(r.email||'')}" placeholder="Email" class="w-full px-3 py-2 border rounded-xl" />
+                <div class="grid grid-cols-2 gap-2">
+                    <input id="er-tables" type="number" value="${r.total_tables||8}" placeholder="Tables" class="px-3 py-2 border rounded-xl" />
+                    <input id="er-expiry" type="date" value="${esc((r.sub_expiry||'').slice(0,10))}" class="px-3 py-2 border rounded-xl" />
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <input id="er-opin" maxlength="6" inputmode="numeric" value="${esc(r.security_pin||r.pin||'')}" placeholder="6-Digit Owner PIN" class="px-3 py-2 border rounded-xl font-mono" />
+                    <input id="er-kpin" maxlength="4" inputmode="numeric" value="${esc(r.kitchen_pin||'')}" placeholder="4-Digit Kitchen PIN" class="px-3 py-2 border rounded-xl font-mono" />
+                </div>
+                <input id="er-pass" type="text" value="${esc(r.password||'')}" placeholder="Password (Reset / Set)" class="w-full px-3 py-2 border rounded-xl font-mono" />
+                <div class="flex gap-2 pt-1">
+                    <button onclick="App.saveRestaurantAdmin('${r.id}')" class="flex-1 py-2.5 bg-indigo-600 text-white rounded-xl font-bold">Save Changes</button>
+                    <button onclick="App.randomResetRestCreds('${r.id}')" class="px-3 py-2.5 bg-amber-500 text-white rounded-xl font-bold">Auto-Reset PIN & Pass</button>
+                </div>
+            </div>
+        `);
+    },
+    async saveRestaurantAdmin(id) {
+        const opin = (document.getElementById('er-opin')?.value || '').trim();
+        const kpin = (document.getElementById('er-kpin')?.value || '').trim();
+        const pass = (document.getElementById('er-pass')?.value || '').trim();
+        const payload = {
+            restaurant_name: (document.getElementById('er-name')?.value || '').trim(),
+            owner_name: (document.getElementById('er-owner')?.value || '').trim(),
+            email: (document.getElementById('er-email')?.value || '').trim(),
+            total_tables: Number(document.getElementById('er-tables')?.value || 8),
+            sub_expiry: (document.getElementById('er-expiry')?.value || '').trim() || null
+        };
+        if (opin) { payload.security_pin = opin; payload.pin = opin; }
+        if (kpin) payload.kitchen_pin = kpin;
+        if (pass) payload.password = pass;
+
+        const { error } = await sb.from('restaurants').update(payload).eq('id', id);
+        if (error) { toast("Update Error: " + error.message, "error"); return; }
+        await DB.loadAll(); hideModal(); toast("Restaurant updated!"); this.render();
+    },
+    async randomResetRestCreds(id) {
+        const newPin = String(Math.floor(100000 + Math.random() * 900000));
+        const newKpin = String(Math.floor(1000 + Math.random() * 9000));
+        const newPass = "SB@" + randCode(6);
+        const { error } = await sb.from('restaurants').update({
+            security_pin: newPin, pin: newPin, kitchen_pin: newKpin, password: newPass
+        }).eq('id', id);
+        if (error) { toast("Reset Error: " + error.message, "error"); return; }
+        await DB.loadAll(); hideModal();
+        showModal(`
+            <h3 class="font-extrabold text-lg mb-2 text-slate-900">Credentials Reset</h3>
+            <p class="text-xs text-slate-600 space-y-1 font-mono bg-slate-50 p-3 rounded-xl border">
+                <div>Owner PIN: <b>${newPin}</b></div>
+                <div>Kitchen PIN: <b>${newKpin}</b></div>
+                <div>Password: <b>${newPass}</b></div>
+            </p>
+        `);
+        this.render();
+    },
+    async deleteRestaurant(id, username) {
+        if (!confirm(`Kya aap "${username}" restaurant permanently delete karna chahte hain?`)) return;
+        const { error } = await sb.from('restaurants').delete().eq('id', id);
+        if (error) { toast("Delete Error: " + error.message, "error"); return; }
+        await DB.loadAll(); toast("Restaurant deleted!"); this.render();
+    },
+    openEditPlanModal(id) {
+        const p = DB.plans.find(x => String(x.id) === String(id));
+        if (!p) { toast("Plan nahi mila!", "error"); return; }
+        showModal(`
+            <h3 class="font-extrabold text-lg mb-3 text-slate-900">Edit Subscription Plan</h3>
+            <div class="space-y-2.5 text-xs text-slate-800">
+                <input id="ep-name" value="${esc(p.plan_name||'')}" placeholder="Plan Name *" class="w-full px-3 py-2 border rounded-xl" />
+                <input id="ep-price" type="number" value="${p.price||0}" placeholder="Price ₹ *" class="w-full px-3 py-2 border rounded-xl" />
+                <input id="ep-days" type="number" value="${p.duration_days||30}" placeholder="Duration (Days) *" class="w-full px-3 py-2 border rounded-xl" />
+                <button onclick="App.savePlanAdmin('${p.id}')" class="w-full py-2.5 bg-indigo-600 text-white rounded-xl font-bold">Update Plan</button>
+            </div>
+        `);
+    },
+    async savePlanAdmin(id) {
+        const name = (document.getElementById('ep-name')?.value || '').trim();
+        const price = Number(document.getElementById('ep-price')?.value || 0);
+        const days = Number(document.getElementById('ep-days')?.value || 30);
+        if (!name) { toast("Plan name daalein!", "error"); return; }
+        const { error } = await sb.from('subscription_plans')
+            .update({ plan_name: name, price, duration_days: days })
+            .eq('id', id);
+        if (error) { toast("Plan Update Error: " + error.message, "error"); return; }
+        await DB.loadAll(); hideModal(); toast("Plan updated!"); this.render();
+    },
+    async deletePlan(id, name) {
+        if (!confirm(`Plan "${name}" delete karein?`)) return;
+        const { error } = await sb.from('subscription_plans').delete().eq('id', id);
+        if (error) { toast("Plan Delete Error: " + error.message, "error"); return; }
+        await DB.loadAll(); toast("Plan deleted!"); this.render();
+    },
+    async addPlan() {
+        await sb.from('subscription_plans').insert({
+            plan_name: document.getElementById('np-name').value.trim(),
+            price: Number(document.getElementById('np-price').value || 299),
+            duration_days: Number(document.getElementById('np-days').value || 30)
+        });
+        await DB.loadAll(); this.render();
+    },
+    async approveReq(reqId, restId) {
+        const exp = new Date(Date.now() + 30 * 86400000).toISOString().slice(0,10);
+        await sb.from('subscription_requests').update({ status: 'APPROVED' }).eq('id', reqId);
+        await sb.from('restaurants').update({ plan_name: 'Active Plan', sub_expiry: exp, is_active: true }).eq('id', restId);
+        await DB.loadAll(); toast("Approved!"); this.render();
+    },
+    async rejectReq(reqId) {
+        await sb.from('subscription_requests').update({ status: 'REJECTED' }).eq('id', reqId);
+        await DB.loadAll(); this.render();
+    },
+    async saveAdminSettings() {
+        await sb.from('admin_settings').update({
+            broadcast_notice: document.getElementById('bn').value.trim(),
+            upi_id: document.getElementById('aupi').value.trim(),
+            payment_qr_url: document.getElementById('aqr').value.trim(),
+            updated_at: new Date().toISOString()
+        }).eq('id', 1);
+        await DB.loadAll(); toast("Admin settings & broadcast saved!");
+    }
+};
+
+window.addEventListener('DOMContentLoaded', () => App.init());
+</script>
+</body>
+</html>
